@@ -1,0 +1,106 @@
+version: "3.9"
+
+services:
+  kafka:
+    image: redpanda/redpanda:v24.1.8
+    command:
+      - redpanda start --overprovisioned --smp 1 --memory 1G --reserve-memory 0M --check=false
+        --set redpanda.enable_schema_id_validation=false --set redpanda.auto_create_topics_enabled=true
+    ports: [ "9092:9092", "9644:9644" ]
+
+  redis:
+    image: redis:7-alpine
+    ports: [ "6379:6379" ]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: tdpass
+      POSTGRES_DB: tddb
+      POSTGRES_USER: tduser
+    ports: [ "5432:5432" ]
+    volumes: [ "pgdata:/var/lib/postgresql/data" ]
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: [ "9090:9090" ]
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    ports: [ "3000:3000" ]
+    depends_on: [prometheus]
+
+  # --- Application services ---
+  model-scoring:
+    build: ./services/model-scoring
+    environment:
+      PORT: "8501"
+    ports: [ "8501:8501" ]
+
+  feature-service:
+    build: ./services/feature-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_APPLICATION_NAME: feature-service
+      SERVER_PORT: 8082
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on: [redis]
+    ports: [ "8082:8082" ]
+
+  ingest-api:
+    build: ./services/ingest-api
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_APPLICATION_NAME: ingest-api
+      SERVER_PORT: 8080
+      KAFKA_BOOTSTRAP: kafka:9092
+    ports: [ "8080:8080" ]
+    depends_on: [kafka]
+
+  stream-gateway:
+    build: ./services/stream-gateway
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_APPLICATION_NAME: stream-gateway
+      SERVER_PORT: 8081
+      KAFKA_BOOTSTRAP: kafka:9092
+      FEATURE_SERVICE_URL: http://feature-service:8082
+    depends_on: [kafka, feature-service]
+
+  scoring-worker:
+    build: ./services/scoring-worker
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_APPLICATION_NAME: scoring-worker
+      SERVER_PORT: 8083
+      KAFKA_BOOTSTRAP: kafka:9092
+      SCORING_URL: http://model-scoring:8501/score
+    depends_on: [kafka, model-scoring]
+
+  alert-orchestrator:
+    build: ./services/alert-orchestrator
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_APPLICATION_NAME: alert-orchestrator
+      SERVER_PORT: 8084
+      KAFKA_BOOTSTRAP: kafka:9092
+    depends_on: [kafka]
+
+  case-service:
+    build: ./services/case-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_APPLICATION_NAME: case-service
+      SERVER_PORT: 8085
+      KAFKA_BOOTSTRAP: kafka:9092
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tddb
+      SPRING_DATASOURCE_USERNAME: tduser
+      SPRING_DATASOURCE_PASSWORD: tdpass
+    depends_on: [kafka, postgres]
+    ports: [ "8085:8085" ]
+
+volumes:
+  pgdata:

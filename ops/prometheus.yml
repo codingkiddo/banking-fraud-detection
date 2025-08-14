@@ -1,0 +1,9 @@
+global: { scrape_interval: 15s }
+scrape_configs:
+  - job_name: 'spring'
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['ingest-api:8080','stream-gateway:8081','feature-service:8082','scoring-worker:8083','alert-orchestrator:8084','case-service:8085']
+  - job_name: 'model-scoring'
+    metrics_path: /metrics
+    static_configs: [{ targets: ['model-scoring:8501'] }]
